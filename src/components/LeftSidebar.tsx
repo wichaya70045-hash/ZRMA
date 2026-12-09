@@ -36,14 +36,23 @@ import {
   Tag,
   PackageCheck,
 } from 'lucide-react';
+import dynamic from 'next/dynamic';
 import type { Community } from '@/types';
 import { useAuth } from '@/lib/authContext';
+import {
+  fetchCommunitiesCached,
+  seedCommunitiesCache,
+  subscribeCommunitiesCache,
+  upsertCommunityInCache,
+} from '@/lib/communitiesCache';
 import IdentityAvatar, { NAME_COLOR_CLASSES } from './IdentityAvatar';
-import CreateCommunityModal from './CreateCommunityModal';
+
+const CreateCommunityModal = dynamic(() => import('./CreateCommunityModal'), { ssr: false });
 
 interface LeftSidebarProps {
   mobileOpen: boolean;
   onCloseMobile: () => void;
+  initialCommunities?: Community[];
 }
 
 const COMMUNITY_ICON_MAP: Record<string, React.ComponentType<{ size?: number; className?: string }>> = {
@@ -67,13 +76,13 @@ const COMMUNITY_ICON_MAP: Record<string, React.ComponentType<{ size?: number; cl
 
 const COLLAPSE_STORAGE_KEY = 'zrma_left_sidebar_collapsed';
 
-function LeftSidebarContent({ mobileOpen, onCloseMobile }: LeftSidebarProps) {
+function LeftSidebarContent({ mobileOpen, onCloseMobile, initialCommunities }: LeftSidebarProps) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const { user, openAuthModal } = useAuth();
 
   const [collapsed, setCollapsed] = useState(false);
-  const [communities, setCommunities] = useState<Community[]>([]);
+  const [communities, setCommunities] = useState<Community[]>(initialCommunities || []);
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
 
   const currentCategory = (searchParams.get('category') || '').replace(/^[zr]\//i, '').toLowerCase();
@@ -101,23 +110,15 @@ function LeftSidebarContent({ mobileOpen, onCloseMobile }: LeftSidebarProps) {
   }, [mobileOpen, onCloseMobile]);
 
   useEffect(() => {
-    let active = true;
-    const loadCommunities = async () => {
-      try {
-        const res = await fetch('/api/communities');
-        const data = await res.json();
-        if (active && Array.isArray(data.communities)) {
-          setCommunities(data.communities);
-        }
-      } catch {
-        // ignore
-      }
-    };
-    loadCommunities();
-    return () => {
-      active = false;
-    };
-  }, []);
+    if (initialCommunities && initialCommunities.length > 0) {
+      seedCommunitiesCache(initialCommunities);
+    }
+    const unsub = subscribeCommunitiesCache(setCommunities);
+    if (!initialCommunities || initialCommunities.length === 0) {
+      fetchCommunitiesCached();
+    }
+    return unsub;
+  }, [initialCommunities]);
 
   const toggleCollapsed = () => {
     setCollapsed((prev) => {
@@ -132,7 +133,7 @@ function LeftSidebarContent({ mobileOpen, onCloseMobile }: LeftSidebarProps) {
   };
 
   const handleCommunityCreated = (newComm: Community) => {
-    setCommunities((prev) => [newComm, ...prev.filter((c) => c.name !== newComm.name)]);
+    upsertCommunityInCache(newComm);
   };
 
   const feedLinks = [
@@ -248,6 +249,7 @@ function LeftSidebarContent({ mobileOpen, onCloseMobile }: LeftSidebarProps) {
                 <Link
                   key={item.href}
                   href={item.href}
+                  prefetch={false}
                   title={isCompact ? item.label : undefined}
                   className={`flex items-center ${
                     isCompact ? 'justify-center px-2 py-2.5' : 'gap-2.5 px-2.5 py-2'
@@ -368,6 +370,7 @@ function LeftSidebarContent({ mobileOpen, onCloseMobile }: LeftSidebarProps) {
                 <Link
                   key={comm.name}
                   href={`/?category=${encodeURIComponent(comm.name)}`}
+                  prefetch={false}
                   title={isCompact ? `z/${comm.name}` : comm.description || `z/${comm.name}`}
                   className={`flex items-center ${
                     isCompact ? 'justify-center px-2 py-2' : 'justify-between px-2.5 py-1.5'
@@ -521,11 +524,13 @@ function LeftSidebarContent({ mobileOpen, onCloseMobile }: LeftSidebarProps) {
         </div>
       )}
 
-      <CreateCommunityModal
-        isOpen={isCreateModalOpen}
-        onClose={() => setIsCreateModalOpen(false)}
-        onCommunityCreated={handleCommunityCreated}
-      />
+      {isCreateModalOpen && (
+        <CreateCommunityModal
+          isOpen={isCreateModalOpen}
+          onClose={() => setIsCreateModalOpen(false)}
+          onCommunityCreated={handleCommunityCreated}
+        />
+      )}
     </>
   );
 }

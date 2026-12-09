@@ -1,12 +1,30 @@
 'use client';
 
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import Navbar from './Navbar';
 import BreakingNewsTicker from './BreakingNewsTicker';
 import LeftSidebar from './LeftSidebar';
+import type { Community, TickerItem } from '@/types';
+import { seedCommunitiesCache } from '@/lib/communitiesCache';
 
-export default function AppShell({ children }: { children: React.ReactNode }) {
+interface AppShellProps {
+  children: React.ReactNode;
+  initialCommunities?: Community[];
+  initialTickerItems?: TickerItem[];
+}
+
+export default function AppShell({
+  children,
+  initialCommunities,
+  initialTickerItems,
+}: AppShellProps) {
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+
+  useEffect(() => {
+    if (initialCommunities && initialCommunities.length > 0) {
+      seedCommunitiesCache(initialCommunities);
+    }
+  }, [initialCommunities]);
 
   const toggleMobileSidebar = useCallback(() => {
     setMobileSidebarOpen((prev) => !prev);
@@ -19,12 +37,13 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   return (
     <>
       <Navbar onToggleLeftSidebar={toggleMobileSidebar} />
-      <BreakingNewsTicker />
+      <BreakingNewsTicker initialItems={initialTickerItems} />
 
       <div className="flex-1 max-w-[1440px] w-full mx-auto flex items-start">
         <LeftSidebar
           mobileOpen={mobileSidebarOpen}
           onCloseMobile={closeMobileSidebar}
+          initialCommunities={initialCommunities}
         />
 
         <main className="flex-1 min-w-0 px-3 sm:px-5 py-3 sm:py-6 overflow-x-hidden">

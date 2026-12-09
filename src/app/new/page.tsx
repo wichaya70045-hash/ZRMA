@@ -18,6 +18,7 @@ import {
 } from '@/lib/privacy';
 import { useSettings } from '@/lib/settings';
 import { useAuth } from '@/lib/authContext';
+import { fetchCommunitiesCached, subscribeCommunitiesCache } from '@/lib/communitiesCache';
 import IdentityAvatar, { NAME_COLOR_CLASSES } from '@/components/IdentityAvatar';
 import CreateCommunityModal from '@/components/CreateCommunityModal';
 import {
@@ -189,20 +190,10 @@ export default function NewThreadPage() {
     } catch {}
   }, []);
 
-  const fetchCommunities = async () => {
-    try {
-      const res = await fetch('/api/communities');
-      const data = await res.json();
-      if (data.communities) {
-        setCommunities(data.communities);
-      }
-    } catch (err) {
-      console.error('Error fetching communities:', err);
-    }
-  };
-
   useEffect(() => {
-    fetchCommunities();
+    const unsub = subscribeCommunitiesCache(setCommunities);
+    fetchCommunitiesCached();
+    return unsub;
   }, []);
 
   const handleRerollIdentity = () => {

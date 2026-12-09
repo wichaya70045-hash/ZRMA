@@ -3,6 +3,9 @@ import './globals.css';
 import AppShell from '@/components/AppShell';
 import { SettingsProvider } from '@/lib/settings';
 import { AuthProvider } from '@/lib/authContext';
+import { getCommunities, getTickerItems } from '@/lib/db';
+
+export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
   title: 'ZRMA Community - ชุมชนข่าวสาร เสวนา & แชทสด ไร้ตัวตน 100%',
@@ -17,11 +20,16 @@ export const viewport: Viewport = {
   viewportFit: 'cover',
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
+  const [initialCommunities, initialTickerItems] = await Promise.all([
+    getCommunities().catch(() => []),
+    getTickerItems().catch(() => []),
+  ]);
+
   return (
     <html lang="th" className="dark" suppressHydrationWarning>
       <head>
@@ -53,7 +61,12 @@ export default function RootLayout({
       <body className="bg-[#f4f5f7] dark:bg-[#090a0d] text-zinc-900 dark:text-zinc-100 min-h-screen flex flex-col antialiased selection:bg-red-600 selection:text-white font-sans overflow-x-hidden w-full max-w-full">
         <SettingsProvider>
           <AuthProvider>
-            <AppShell>{children}</AppShell>
+            <AppShell
+              initialCommunities={initialCommunities}
+              initialTickerItems={initialTickerItems}
+            >
+              {children}
+            </AppShell>
           </AuthProvider>
         </SettingsProvider>
       </body>

@@ -24,17 +24,21 @@ import {
   BarChart2,
   Lock,
   Unlock,
+  ShieldCheck,
 } from 'lucide-react';
+import dynamic from 'next/dynamic';
 import { AuthorIdentityChip } from './IdentityAvatar';
-import ReportModal from './ReportModal';
-import EditThreadModal from './EditThreadModal';
-import DeleteThreadModal from './DeleteThreadModal';
 import ThreadPoll from './ThreadPoll';
 import ThreadJobBox from './ThreadJobBox';
 import ThreadMarketBox from './ThreadMarketBox';
 import { isThreadAuthor } from '@/lib/privacy';
 import { useSettings } from '@/lib/settings';
 import { useAuth } from '@/lib/authContext';
+
+const ReportModal = dynamic(() => import('./ReportModal'), { ssr: false });
+const EditThreadModal = dynamic(() => import('./EditThreadModal'), { ssr: false });
+const DeleteThreadModal = dynamic(() => import('./DeleteThreadModal'), { ssr: false });
+const VerifyReferenceModal = dynamic(() => import('./VerifyReferenceModal'), { ssr: false });
 
 interface ThreadCardProps {
   thread: Thread;
@@ -60,6 +64,7 @@ export default function ThreadCard({
   const [isDeleted, setIsDeleted] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [showVerifyModal, setShowVerifyModal] = useState(false);
   const [isAuthor, setIsAuthor] = useState(false);
 
   useEffect(() => {
@@ -268,6 +273,7 @@ export default function ThreadCard({
             )}
             <Link
               href={`/?category=${cleanCategory}`}
+              prefetch={false}
               className="font-mono font-bold text-[11px] text-amber-700 dark:text-yellow-400 hover:underline shrink-0"
             >
               {subredditName}
@@ -275,6 +281,7 @@ export default function ThreadCard({
             <span className="text-zinc-300 dark:text-zinc-600 text-[10px]">•</span>
             <Link
               href={`/thread/${thread.id}`}
+              prefetch={false}
               className={`font-semibold text-zinc-900 dark:text-zinc-100 hover:text-red-600 dark:hover:text-white truncate max-w-full focus-visible:underline ${
                 settings.fontSize === 'comfortable' ? 'text-sm' : 'text-xs'
               }`}
@@ -353,10 +360,20 @@ export default function ThreadCard({
               </>
             )}
             <span>•</span>
-            <Link href={`/thread/${thread.id}`} className="hover:text-amber-600 dark:hover:text-yellow-400 flex items-center gap-1">
+            <Link href={`/thread/${thread.id}`} prefetch={false} className="hover:text-amber-600 dark:hover:text-yellow-400 flex items-center gap-1">
               <MessageSquare size={10} />
               <span>{thread.comment_count || 0} คอมเมนต์</span>
             </Link>
+            <span>•</span>
+            <button
+              type="button"
+              onClick={() => setShowVerifyModal(true)}
+              className="hover:text-emerald-600 dark:hover:text-emerald-400 text-zinc-500 flex items-center gap-1 transition-colors"
+              title="ตรวจสอบข้อมูลอ้างอิงจากหลายแหล่งข่าว"
+            >
+              <ShieldCheck size={10} />
+              <span>ตรวจสอบ</span>
+            </button>
             {isAuthor && (
               <>
                 <span>•</span>
@@ -385,31 +402,48 @@ export default function ThreadCard({
           </div>
         </div>
 
-        <ReportModal
-          isOpen={showReportModal}
-          onClose={() => setShowReportModal(false)}
-          targetType="thread"
-          targetId={thread.id}
-          targetTitle={thread.title}
-          onReportSuccess={(newCount, hidden) => {
-            setReportCount(newCount);
-            if (hidden) setIsHidden(true);
-          }}
-        />
+        {showReportModal && (
+          <ReportModal
+            isOpen={showReportModal}
+            onClose={() => setShowReportModal(false)}
+            targetType="thread"
+            targetId={thread.id}
+            targetTitle={thread.title}
+            onReportSuccess={(newCount, hidden) => {
+              setReportCount(newCount);
+              if (hidden) setIsHidden(true);
+            }}
+          />
+        )}
 
-        <EditThreadModal
-          isOpen={showEditModal}
-          onClose={() => setShowEditModal(false)}
-          thread={thread}
-          onThreadUpdated={handleThreadUpdated}
-        />
+        {showEditModal && (
+          <EditThreadModal
+            isOpen={showEditModal}
+            onClose={() => setShowEditModal(false)}
+            thread={thread}
+            onThreadUpdated={handleThreadUpdated}
+          />
+        )}
 
-        <DeleteThreadModal
-          isOpen={showDeleteModal}
-          onClose={() => setShowDeleteModal(false)}
-          thread={thread}
-          onThreadDeleted={handleThreadDeleted}
-        />
+        {showDeleteModal && (
+          <DeleteThreadModal
+            isOpen={showDeleteModal}
+            onClose={() => setShowDeleteModal(false)}
+            thread={thread}
+            onThreadDeleted={handleThreadDeleted}
+          />
+        )}
+
+        {showVerifyModal && (
+          <VerifyReferenceModal
+            isOpen={showVerifyModal}
+            onClose={() => setShowVerifyModal(false)}
+            threadId={thread.id}
+            threadTitle={thread.title}
+            threadCategory={cleanCategory}
+            sourceUrl={thread.source_url}
+          />
+        )}
       </article>
     );
   }
@@ -511,6 +545,7 @@ export default function ThreadCard({
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 mb-1.5 text-xs">
             <Link
               href={`/?category=${cleanCategory}`}
+              prefetch={false}
               className="font-mono font-bold text-xs text-amber-700 dark:text-yellow-400 hover:underline"
             >
               {subredditName}
@@ -577,7 +612,7 @@ export default function ThreadCard({
           </div>
 
           {/* Post Title */}
-          <Link href={`/thread/${thread.id}`} className="block group/link focus-visible:outline-none focus-visible:underline">
+          <Link href={`/thread/${thread.id}`} prefetch={false} className="block group/link focus-visible:outline-none focus-visible:underline">
             <h2 className={`font-semibold text-zinc-900 dark:text-zinc-100 group-hover/link:text-red-600 dark:group-hover/link:text-white transition-colors line-clamp-2 leading-snug mb-1.5 ${
               settings.fontSize === 'comfortable' ? 'text-base sm:text-lg' : 'text-sm sm:text-base'
             }`}>
@@ -749,6 +784,7 @@ export default function ThreadCard({
           <div className="flex flex-wrap items-center gap-2 sm:gap-3.5 pt-2 border-t border-zinc-200/70 dark:border-white/[0.04] text-xs">
             <Link
               href={`/thread/${thread.id}`}
+              prefetch={false}
               className="inline-flex items-center gap-1.5 text-zinc-600 dark:text-zinc-400 hover:text-amber-600 dark:hover:text-yellow-400 transition-colors p-1 rounded hover:bg-zinc-100 dark:hover:bg-white/[0.03] shrink-0"
             >
               <MessageSquare size={14} className="shrink-0" />
@@ -756,6 +792,16 @@ export default function ThreadCard({
                 {thread.comment_count || 0} ความคิดเห็น
               </span>
             </Link>
+
+            <button
+              type="button"
+              onClick={() => setShowVerifyModal(true)}
+              className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400 hover:text-emerald-800 dark:hover:text-emerald-300 bg-emerald-50/80 dark:bg-emerald-500/10 hover:bg-emerald-100 dark:hover:bg-emerald-500/20 border border-emerald-200/80 dark:border-emerald-500/25 transition-colors px-2 py-1 rounded-md shrink-0 font-semibold"
+              title="ตรวจสอบข้อมูลและเทียบเคียงแหล่งข่าวอ้างอิงด้วย AI"
+            >
+              <ShieldCheck size={14} className="shrink-0" />
+              <span className="text-[11px]">ตรวจสอบ</span>
+            </button>
 
             <button
               onClick={handleShare}
@@ -825,31 +871,48 @@ export default function ThreadCard({
         </div>
       </div>
 
-      <ReportModal
-        isOpen={showReportModal}
-        onClose={() => setShowReportModal(false)}
-        targetType="thread"
-        targetId={thread.id}
-        targetTitle={thread.title}
-        onReportSuccess={(newCount, hidden) => {
-          setReportCount(newCount);
-          if (hidden) setIsHidden(true);
-        }}
-      />
+      {showReportModal && (
+        <ReportModal
+          isOpen={showReportModal}
+          onClose={() => setShowReportModal(false)}
+          targetType="thread"
+          targetId={thread.id}
+          targetTitle={thread.title}
+          onReportSuccess={(newCount, hidden) => {
+            setReportCount(newCount);
+            if (hidden) setIsHidden(true);
+          }}
+        />
+      )}
 
-      <EditThreadModal
-        isOpen={showEditModal}
-        onClose={() => setShowEditModal(false)}
-        thread={thread}
-        onThreadUpdated={handleThreadUpdated}
-      />
+      {showEditModal && (
+        <EditThreadModal
+          isOpen={showEditModal}
+          onClose={() => setShowEditModal(false)}
+          thread={thread}
+          onThreadUpdated={handleThreadUpdated}
+        />
+      )}
 
-      <DeleteThreadModal
-        isOpen={showDeleteModal}
-        onClose={() => setShowDeleteModal(false)}
-        thread={thread}
-        onThreadDeleted={handleThreadDeleted}
-      />
+      {showDeleteModal && (
+        <DeleteThreadModal
+          isOpen={showDeleteModal}
+          onClose={() => setShowDeleteModal(false)}
+          thread={thread}
+          onThreadDeleted={handleThreadDeleted}
+        />
+      )}
+
+      {showVerifyModal && (
+        <VerifyReferenceModal
+          isOpen={showVerifyModal}
+          onClose={() => setShowVerifyModal(false)}
+          threadId={thread.id}
+          threadTitle={thread.title}
+          threadCategory={cleanCategory}
+          sourceUrl={thread.source_url}
+        />
+      )}
     </article>
   );
 }

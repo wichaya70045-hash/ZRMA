@@ -30,11 +30,14 @@ import {
   ChevronDown,
   Menu,
 } from 'lucide-react';
-import SettingsModal from './SettingsModal';
+import dynamic from 'next/dynamic';
 import IdentityAvatar, { NAME_COLOR_CLASSES } from './IdentityAvatar';
 import { useSettings } from '@/lib/settings';
 import { useAuth } from '@/lib/authContext';
+import { fetchCommunitiesCached } from '@/lib/communitiesCache';
 import { Thread, Community } from '@/types';
+
+const SettingsModal = dynamic(() => import('./SettingsModal'), { ssr: false });
 
 interface NavbarProps {
   onToggleLeftSidebar?: () => void;
@@ -66,14 +69,12 @@ export default function Navbar({ onToggleLeftSidebar }: NavbarProps) {
   const loadSearchIndex = async () => {
     if (hasLoadedIndex) return;
     try {
-      const [tRes, cRes] = await Promise.all([
-        fetch('/api/threads?sort=hot'),
-        fetch('/api/communities'),
+      const [tData, communities] = await Promise.all([
+        fetch('/api/threads?sort=hot').then((r) => r.json()),
+        fetchCommunitiesCached(),
       ]);
-      const tData = await tRes.json();
-      const cData = await cRes.json();
-      if (tData.threads) setCachedThreads(tData.threads);
-      if (cData.communities) setCachedCommunities(cData.communities);
+      if (tData?.threads) setCachedThreads(tData.threads);
+      if (communities) setCachedCommunities(communities);
       setHasLoadedIndex(true);
     } catch {
       // ignore
@@ -549,11 +550,13 @@ export default function Navbar({ onToggleLeftSidebar }: NavbarProps) {
         )}
       </header>
 
-      {/* Settings Modal */}
-      <SettingsModal
-        isOpen={showSettingsModal}
-        onClose={() => setShowSettingsModal(false)}
-      />
+      {/* Settings Modal (lazy loaded when opened) */}
+      {showSettingsModal && (
+        <SettingsModal
+          isOpen={showSettingsModal}
+          onClose={() => setShowSettingsModal(false)}
+        />
+      )}
 
       {/* Privacy Architecture Modal */}
       {showPrivacyModal && (

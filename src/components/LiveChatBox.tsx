@@ -29,9 +29,12 @@ import {
   Users,
   Volume2,
 } from 'lucide-react';
+import dynamic from 'next/dynamic';
 import IdentityAvatar, { NAME_COLOR_CLASSES } from './IdentityAvatar';
-import ReportModal from './ReportModal';
 import Link from 'next/link';
+import { subscribeRoomEvents } from '@/lib/sseClient';
+
+const ReportModal = dynamic(() => import('./ReportModal'), { ssr: false });
 
 interface LiveChatBoxProps {
   roomId?: string;
@@ -39,6 +42,7 @@ interface LiveChatBoxProps {
   isCompact?: boolean;
   isGhostRoom?: boolean;
   onLeaveGhostRoom?: () => void;
+  initialMessages?: ChatMessage[];
 }
 
 export default function LiveChatBox({
@@ -47,6 +51,7 @@ export default function LiveChatBox({
   isCompact = false,
   isGhostRoom = false,
   onLeaveGhostRoom,
+  initialMessages,
 }: LiveChatBoxProps) {
   const { settings, playChatChime } = useSettings();
   const { user } = useAuth();
@@ -55,12 +60,13 @@ export default function LiveChatBox({
   const isGhost = isGhostRoom || roomId.startsWith('ghost_');
   const ghostName = roomId.replace(/^ghost_/, '');
 
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const usedInitialRef = useRef(false);
+  const [messages, setMessages] = useState<ChatMessage[]>(initialMessages || []);
   const [inputText, setInputText] = useState('');
   const [identity, setIdentity] = useState<AnonymousIdentity | null>(null);
   const [customAlias, setCustomAlias] = useState('');
   const [isEditingAlias, setIsEditingAlias] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(!initialMessages);
   const [isSending, setIsSending] = useState(false);
   const [cooldown, setCooldown] = useState(0);
   const [reportTarget, setReportTarget] = useState<ChatMessage | null>(null);
@@ -94,6 +100,7 @@ export default function LiveChatBox({
   }, [roomId]);
 
   const fetchMessages = async () => {
+    setIsLoading(true);
     try {
       const res = await fetch(`/api/chat?room=${encodeURIComponent(roomId)}`);
       const data = await res.json();
@@ -109,13 +116,16 @@ export default function LiveChatBox({
 
   useEffect(() => {
     setIsRoomDestroyed(false);
-    fetchMessages();
+    if (initialMessages && roomId === 'global' && !usedInitialRef.current) {
+      usedInitialRef.current = true;
+      setMessages(initialMessages);
+      setIsLoading(false);
+    } else {
+      fetchMessages();
+    }
 
-    const eventSource = new EventSource(`/api/chat/stream?room=${encodeURIComponent(roomId)}`);
-
-    eventSource.addEventListener('chat_message', (event) => {
-      try {
-        const newMsg: ChatMessage = JSON.parse(event.data);
+    return subscribeRoomEvents(roomId, {
+      chat_message: (newMsg: ChatMessage) => {
         setMessages((prev) => {
           if (prev.some((m) => m.id === newMsg.id)) return prev;
           const updated = [...prev, newMsg];
@@ -125,66 +135,34 @@ export default function LiveChatBox({
           return updated;
         });
 
-        // Play chime if message came from another user
         const currentEffectiveAlias = customAliasRef.current.trim() || identityRef.current?.alias;
         if (newMsg.author_alias !== currentEffectiveAlias) {
           playChatChime();
         }
-      } catch (err) {
-        console.error('Error parsing SSE message:', err);
-      }
-    });
-
-    eventSource.addEventListener('presence_update', (event) => {
-      try {
-        const data = JSON.parse(event.data);
-        if (typeof data.active_users === 'number') {
+      },
+      presence_update: (data) => {
+        if (typeof data?.active_users === 'number') {
           setGhostPresenceCount(data.active_users);
         }
-      } catch (err) {
-        console.error('Error parsing presence:', err);
-      }
-    });
-
-    eventSource.addEventListener('room_destroyed', () => {
-      setIsRoomDestroyed(true);
-      setMessages([]);
-    });
-
-    eventSource.addEventListener('message_hidden', (event) => {
-      try {
-        const { id } = JSON.parse(event.data);
+      },
+      room_destroyed: () => {
+        setIsRoomDestroyed(true);
+        setMessages([]);
+      },
+      message_hidden: (data) => {
         setMessages((prev) =>
-          prev.map((m) => (m.id === id ? { ...m, is_hidden: 1 } : m))
+          prev.map((m) => (m.id === data?.id ? { ...m, is_hidden: 1 } : m))
         );
-      } catch (err) {
-        console.error('Error parsing hidden event:', err);
-      }
-    });
-
-    eventSource.addEventListener('chat_edited', (event) => {
-      try {
-        const editedMsg: ChatMessage = JSON.parse(event.data);
+      },
+      chat_edited: (editedMsg: ChatMessage) => {
         setMessages((prev) =>
           prev.map((m) => (m.id === editedMsg.id ? { ...m, ...editedMsg } : m))
         );
-      } catch (err) {
-        console.error('Error parsing chat_edited event:', err);
-      }
+      },
+      chat_deleted: (data) => {
+        setMessages((prev) => prev.filter((m) => m.id !== data?.id));
+      },
     });
-
-    eventSource.addEventListener('chat_deleted', (event) => {
-      try {
-        const { id } = JSON.parse(event.data);
-        setMessages((prev) => prev.filter((m) => m.id !== id));
-      } catch (err) {
-        console.error('Error parsing chat_deleted event:', err);
-      }
-    });
-
-    return () => {
-      eventSource.close();
-    };
   }, [roomId]);
 
   useEffect(() => {

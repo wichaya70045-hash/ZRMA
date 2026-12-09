@@ -33,6 +33,29 @@ declare global {
   var __zrmaSeedPromise: Promise<void> | undefined;
   // eslint-disable-next-line no-var
   var __zrmaSeeded: boolean | undefined;
+  // eslint-disable-next-line no-var
+  var __zrmaLastPurgeAt: number | undefined;
+  // eslint-disable-next-line no-var
+  var __zrmaPurgeInflight: Promise<void> | undefined;
+  // eslint-disable-next-line no-var
+  var __zrmaCommunitiesCache: { data: Community[]; expiresAt: number } | undefined;
+  // eslint-disable-next-line no-var
+  var __zrmaCommunitiesInflight: Promise<Community[]> | undefined;
+  // eslint-disable-next-line no-var
+  var __zrmaTickerCache: { data: TickerItem[]; expiresAt: number } | undefined;
+  // eslint-disable-next-line no-var
+  var __zrmaTickerInflight: Promise<TickerItem[]> | undefined;
+}
+
+const SERVER_CACHE_TTL_MS = 10_000;
+const PURGE_INTERVAL_MS = 5 * 60 * 1000;
+
+export function invalidateCommunitiesCache(): void {
+  global.__zrmaCommunitiesCache = undefined;
+}
+
+export function invalidateTickerCache(): void {
+  global.__zrmaTickerCache = undefined;
 }
 
 const AUTHOR_PUBLIC_SELECT = {
@@ -154,35 +177,55 @@ export async function seedInitialDatabase(): Promise<void> {
 // ----------------------------------------------------
 
 export async function getCommunities(): Promise<Community[]> {
-  await ensureSeeded();
-
-  const [communities, counts] = await Promise.all([
-    prisma.community.findMany(),
-    prisma.thread.groupBy({
-      by: ['category'],
-      where: { expiresAt: { gt: new Date() } },
-      _count: { _all: true },
-    }),
-  ]);
-
-  const countMap = new Map<string, number>();
-  for (const c of counts) {
-    countMap.set(c.category, c._count._all);
+  const now = Date.now();
+  if (global.__zrmaCommunitiesCache && global.__zrmaCommunitiesCache.expiresAt > now) {
+    return global.__zrmaCommunitiesCache.data;
+  }
+  if (global.__zrmaCommunitiesInflight) {
+    return global.__zrmaCommunitiesInflight;
   }
 
-  return communities
-    .map((c) => ({
-      name: c.name,
-      title: c.title,
-      description: c.description || '',
-      icon: c.icon || 'terminal',
-      post_count: countMap.get(c.name) ?? 0,
-      created_at: c.createdAt.toISOString(),
-    }))
-    .sort((a, b) => {
-      if (b.post_count !== a.post_count) return b.post_count - a.post_count;
-      return new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
-    });
+  global.__zrmaCommunitiesInflight = (async () => {
+    await ensureSeeded();
+
+    const [communities, counts] = await Promise.all([
+      prisma.community.findMany(),
+      prisma.thread.groupBy({
+        by: ['category'],
+        where: { expiresAt: { gt: new Date() } },
+        _count: { _all: true },
+      }),
+    ]);
+
+    const countMap = new Map<string, number>();
+    for (const c of counts) {
+      countMap.set(c.category, c._count._all);
+    }
+
+    const result = communities
+      .map((c) => ({
+        name: c.name,
+        title: c.title,
+        description: c.description || '',
+        icon: c.icon || 'terminal',
+        post_count: countMap.get(c.name) ?? 0,
+        created_at: c.createdAt.toISOString(),
+      }))
+      .sort((a, b) => {
+        if (b.post_count !== a.post_count) return b.post_count - a.post_count;
+        return new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
+      });
+
+    global.__zrmaCommunitiesCache = {
+      data: result,
+      expiresAt: Date.now() + SERVER_CACHE_TTL_MS,
+    };
+    return result;
+  })().finally(() => {
+    global.__zrmaCommunitiesInflight = undefined;
+  });
+
+  return global.__zrmaCommunitiesInflight;
 }
 
 export async function createOrUpdateCommunity(data: {
@@ -213,6 +256,8 @@ export async function createOrUpdateCommunity(data: {
   const postCount = await prisma.thread.count({
     where: { category: cleanName, expiresAt: { gt: new Date() } },
   });
+
+  invalidateCommunitiesCache();
 
   return {
     name: row.name,
@@ -264,13 +309,27 @@ export async function markCaptchaUsed(tokenHash: string, expiresAt: number): Pro
 
 export async function purgeExpiredData(): Promise<void> {
   try {
-    await prisma.thread.deleteMany({
-      where: { expiresAt: { lte: new Date() } },
-    });
-    await purgeExpiredCaptchas();
+    await Promise.all([
+      prisma.thread.deleteMany({
+        where: { expiresAt: { lte: new Date() } },
+      }),
+      purgeExpiredCaptchas(),
+    ]);
+    global.__zrmaLastPurgeAt = Date.now();
   } catch (err) {
     console.error('Error in purgeExpiredData:', err);
   }
+}
+
+export function scheduleBackgroundPurge(): void {
+  const now = Date.now();
+  if (global.__zrmaPurgeInflight) return;
+  if (global.__zrmaLastPurgeAt && now - global.__zrmaLastPurgeAt < PURGE_INTERVAL_MS) {
+    return;
+  }
+  global.__zrmaPurgeInflight = purgeExpiredData().finally(() => {
+    global.__zrmaPurgeInflight = undefined;
+  });
 }
 
 export async function pruneChatRoom(roomId: string): Promise<void> {
@@ -376,68 +435,90 @@ export function parseMarket(raw: any): MarketData | null {
 // ----------------------------------------------------
 
 export async function getTickerItems(): Promise<TickerItem[]> {
-  await ensureSeeded();
-  await purgeExpiredData();
+  const now = Date.now();
+  if (global.__zrmaTickerCache && global.__zrmaTickerCache.expiresAt > now) {
+    return global.__zrmaTickerCache.data;
+  }
+  if (global.__zrmaTickerInflight) {
+    return global.__zrmaTickerInflight;
+  }
 
-  const rows = await prisma.thread.findMany({
-    where: {
-      isHidden: false,
-      expiresAt: { gt: new Date() },
-    },
-    select: {
-      id: true,
-      title: true,
-      category: true,
-      isPinned: true,
-      upvotes: true,
-      downvotes: true,
-      createdAt: true,
-      _count: { select: { comments: true } },
-    },
-  });
+  global.__zrmaTickerInflight = (async () => {
+    await ensureSeeded();
+    scheduleBackgroundPurge();
 
-  const sorted = rows
-    .map((r) => ({
-      id: r.id,
-      title: r.title,
-      category: r.category,
-      is_pinned: r.isPinned ? 1 : 0,
-      score: r.upvotes - r.downvotes,
-      comment_count: r._count.comments,
-      created_at: r.createdAt.toISOString(),
-      createdMs: r.createdAt.getTime(),
-    }))
-    .sort((a, b) => {
-      if (b.is_pinned !== a.is_pinned) return b.is_pinned - a.is_pinned;
-      const aBreak = a.category === 'breaking' ? 1 : 0;
-      const bBreak = b.category === 'breaking' ? 1 : 0;
-      if (bBreak !== aBreak) return bBreak - aBreak;
-      if (b.score !== a.score) return b.score - a.score;
-      return b.createdMs - a.createdMs;
-    })
-    .slice(0, 12);
+    const rows = await prisma.thread.findMany({
+      where: {
+        isHidden: false,
+        expiresAt: { gt: new Date() },
+      },
+      select: {
+        id: true,
+        title: true,
+        category: true,
+        isPinned: true,
+        upvotes: true,
+        downvotes: true,
+        createdAt: true,
+        _count: { select: { comments: true } },
+      },
+      orderBy: [{ isPinned: 'desc' }, { createdAt: 'desc' }],
+      take: 40,
+    });
 
-  return sorted.map((r) => {
-    let badge: 'PINNED' | 'BREAKING' | 'RISING' | 'HOT' = 'HOT';
-    if (r.is_pinned === 1) {
-      badge = 'PINNED';
-    } else if (r.category === 'breaking') {
-      badge = 'BREAKING';
-    } else if (r.score >= 5 || r.comment_count >= 3) {
-      badge = 'RISING';
-    }
+    const sorted = rows
+      .map((r) => ({
+        id: r.id,
+        title: r.title,
+        category: r.category,
+        is_pinned: r.isPinned ? 1 : 0,
+        score: r.upvotes - r.downvotes,
+        comment_count: r._count.comments,
+        created_at: r.createdAt.toISOString(),
+        createdMs: r.createdAt.getTime(),
+      }))
+      .sort((a, b) => {
+        if (b.is_pinned !== a.is_pinned) return b.is_pinned - a.is_pinned;
+        const aBreak = a.category === 'breaking' ? 1 : 0;
+        const bBreak = b.category === 'breaking' ? 1 : 0;
+        if (bBreak !== aBreak) return bBreak - aBreak;
+        if (b.score !== a.score) return b.score - a.score;
+        return b.createdMs - a.createdMs;
+      })
+      .slice(0, 12);
 
-    return {
-      id: r.id,
-      title: r.title,
-      category: r.category,
-      score: r.score,
-      comment_count: r.comment_count,
-      is_pinned: r.is_pinned,
-      created_at: r.created_at,
-      badge,
+    const items: TickerItem[] = sorted.map((r) => {
+      let badge: 'PINNED' | 'BREAKING' | 'RISING' | 'HOT' = 'HOT';
+      if (r.is_pinned === 1) {
+        badge = 'PINNED';
+      } else if (r.category === 'breaking') {
+        badge = 'BREAKING';
+      } else if (r.score >= 5 || r.comment_count >= 3) {
+        badge = 'RISING';
+      }
+
+      return {
+        id: r.id,
+        title: r.title,
+        category: r.category,
+        score: r.score,
+        comment_count: r.comment_count,
+        is_pinned: r.is_pinned,
+        created_at: r.created_at,
+        badge,
+      };
+    });
+
+    global.__zrmaTickerCache = {
+      data: items,
+      expiresAt: Date.now() + SERVER_CACHE_TTL_MS,
     };
+    return items;
+  })().finally(() => {
+    global.__zrmaTickerInflight = undefined;
   });
+
+  return global.__zrmaTickerInflight;
 }
 
 function mapThreadRow(r: any): Thread {
@@ -491,7 +572,7 @@ export async function getThreads(
   marketFilter?: { onlyMarket?: boolean; condition?: MarketCondition; status?: MarketStatus }
 ): Promise<Thread[]> {
   await ensureSeeded();
-  await purgeExpiredData();
+  scheduleBackgroundPurge();
 
   const andConditions: Prisma.ThreadWhereInput[] = [
     { expiresAt: { gt: new Date() } },
@@ -545,6 +626,7 @@ export async function getThreads(
       _count: { select: { comments: true } },
     },
     orderBy: [{ isPinned: 'desc' }, { createdAt: 'desc' }],
+    take: sort === 'new' || sort === 'breaking' ? 50 : 150,
   });
 
   const mapped = rows.map(mapThreadRow);
@@ -584,7 +666,7 @@ export async function getThreads(
 
 export async function getThreadById(id: string): Promise<Thread | null> {
   await ensureSeeded();
-  await purgeExpiredData();
+  scheduleBackgroundPurge();
 
   const row = await prisma.thread.findUnique({
     where: { id },
@@ -594,7 +676,7 @@ export async function getThreadById(id: string): Promise<Thread | null> {
     },
   });
 
-  if (!row) return null;
+  if (!row || row.expiresAt <= new Date()) return null;
   return mapThreadRow(row);
 }
 
@@ -666,6 +748,9 @@ export async function createThread(data: {
       _count: { select: { comments: true } },
     },
   });
+
+  invalidateCommunitiesCache();
+  invalidateTickerCache();
 
   return mapThreadRow(created);
 }
@@ -864,6 +949,9 @@ export async function updateThread(
     },
   });
 
+  invalidateCommunitiesCache();
+  invalidateTickerCache();
+
   return { success: true, thread: mapThreadRow(updated) };
 }
 
@@ -887,6 +975,8 @@ export async function deleteThread(
   if (authError) return { success: false, error: authError };
 
   await prisma.thread.delete({ where: { id } });
+  invalidateCommunitiesCache();
+  invalidateTickerCache();
   return { success: true };
 }
 
@@ -908,6 +998,7 @@ export async function voteThread(
       data: { upvotes: next.upvotes, downvotes: next.downvotes },
     });
 
+    invalidateTickerCache();
     return next;
   });
 }
@@ -1002,6 +1093,7 @@ export async function createComment(data: {
     include: { author: { select: AUTHOR_PUBLIC_SELECT } },
   });
 
+  invalidateTickerCache();
   return mapCommentRow(created);
 }
 
@@ -1056,16 +1148,15 @@ function mapChatMessageRow(r: any): ChatMessage {
 
 export async function getChatMessages(roomId: string = 'global'): Promise<ChatMessage[]> {
   await ensureSeeded();
-  await pruneChatRoom(roomId);
 
   const rows = await prisma.chatMessage.findMany({
     where: { roomId },
     include: { author: { select: AUTHOR_PUBLIC_SELECT } },
-    orderBy: { createdAt: 'asc' },
+    orderBy: { createdAt: 'desc' },
     take: 100,
   });
 
-  return rows.map(mapChatMessageRow);
+  return rows.reverse().map(mapChatMessageRow);
 }
 
 export async function sendChatMessage(data: {
@@ -1094,7 +1185,7 @@ export async function sendChatMessage(data: {
     include: { author: { select: AUTHOR_PUBLIC_SELECT } },
   });
 
-  await pruneChatRoom(room);
+  void pruneChatRoom(room);
   return mapChatMessageRow(created);
 }
 
@@ -1463,7 +1554,7 @@ export async function updateUserPassword(id: string, password_hash: string): Pro
 
 export async function getThreadsByUserId(userId: string): Promise<Thread[]> {
   await ensureSeeded();
-  await purgeExpiredData();
+  scheduleBackgroundPurge();
 
   const rows = await prisma.thread.findMany({
     where: {
@@ -1488,7 +1579,7 @@ export async function getPublicProfileByUsername(username: string): Promise<{
   threads: Thread[];
 } | null> {
   await ensureSeeded();
-  await purgeExpiredData();
+  scheduleBackgroundPurge();
 
   const profile = await getUserByUsername(username);
   if (!profile) return null;

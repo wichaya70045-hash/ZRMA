@@ -18,12 +18,24 @@ export async function seedInitialDatabaseWithClient(prisma, Prisma) {
     { name: 'memes', title: 'z/memes', description: 'มีม มุกตลก และเรื่องบันเทิงแบบนิรนาม', icon: 'eye-off' },
   ];
 
-  await prisma.community.createMany({
-    data: defaultCommunities,
-    skipDuplicates: true,
-  });
+  const [existingCommunitiesCount, existingThreadsCount, jobsCount, marketCount] = await Promise.all([
+    prisma.community.count(),
+    prisma.thread.count(),
+    prisma.thread.count({
+      where: { OR: [{ category: 'jobs' }, { jobData: { not: Prisma.DbNull } }] },
+    }),
+    prisma.thread.count({
+      where: { OR: [{ category: 'market' }, { marketData: { not: Prisma.DbNull } }] },
+    }),
+  ]);
 
-  const existingThreadsCount = await prisma.thread.count();
+  if (existingCommunitiesCount < defaultCommunities.length) {
+    await prisma.community.createMany({
+      data: defaultCommunities,
+      skipDuplicates: true,
+    });
+  }
+
   const now = new Date();
   const d1 = new Date(now.getTime() + 24 * 60 * 60 * 1000);
   const d3 = new Date(now.getTime() + 72 * 60 * 60 * 1000);
@@ -132,9 +144,6 @@ export async function seedInitialDatabaseWithClient(prisma, Prisma) {
     });
   }
 
-  const jobsCount = await prisma.thread.count({
-    where: { OR: [{ category: 'jobs' }, { jobData: { not: Prisma.DbNull } }] },
-  });
   if (jobsCount === 0) {
     await prisma.thread.createMany({
       data: [
@@ -189,9 +198,6 @@ export async function seedInitialDatabaseWithClient(prisma, Prisma) {
     });
   }
 
-  const marketCount = await prisma.thread.count({
-    where: { OR: [{ category: 'market' }, { marketData: { not: Prisma.DbNull } }] },
-  });
   if (marketCount === 0) {
     await prisma.thread.createMany({
       data: [

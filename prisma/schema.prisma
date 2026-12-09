@@ -75,6 +75,8 @@ model Thread {
   @@index([expiresAt], map: "idx_threads_expires")
   @@index([category], map: "idx_threads_category")
   @@index([createdAt(sort: Desc)], map: "idx_threads_created")
+  @@index([isHidden, expiresAt], map: "idx_threads_active")
+  @@index([authorUserId, isHidden, expiresAt], map: "idx_threads_author_active")
   @@map("threads")
 }
 

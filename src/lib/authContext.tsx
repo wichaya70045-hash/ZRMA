@@ -1,8 +1,10 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import dynamic from 'next/dynamic';
 import type { UserProfile } from '@/types';
-import AuthModal from '@/components/AuthModal';
+
+const AuthModal = dynamic(() => import('@/components/AuthModal'), { ssr: false });
 
 interface AuthContextType {
   user: UserProfile | null;
@@ -135,7 +137,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }}
     >
       {children}
-      <AuthModal />
+      {isAuthModalOpen && <AuthModal />}
     </AuthContext.Provider>
   );
 }

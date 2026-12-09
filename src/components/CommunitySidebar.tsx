@@ -25,8 +25,15 @@ import {
   Ghost,
   Briefcase,
 } from 'lucide-react';
+import dynamic from 'next/dynamic';
 import { Community } from '@/types';
-import CreateCommunityModal from './CreateCommunityModal';
+import {
+  fetchCommunitiesCached,
+  subscribeCommunitiesCache,
+  upsertCommunityInCache,
+} from '@/lib/communitiesCache';
+
+const CreateCommunityModal = dynamic(() => import('./CreateCommunityModal'), { ssr: false });
 
 interface CommunitySidebarProps {
   currentCategory?: string;
@@ -53,32 +60,15 @@ export default function CommunitySidebar({
 }: CommunitySidebarProps) {
   const [communities, setCommunities] = useState<Community[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
-
-  const fetchCommunities = async () => {
-    setIsLoading(true);
-    try {
-      const res = await fetch('/api/communities');
-      const data = await res.json();
-      if (data.communities) {
-        setCommunities(data.communities);
-      }
-    } catch (err) {
-      console.error('Error fetching communities:', err);
-    } finally {
-      setIsLoading(false);
-    }
-  };
 
   useEffect(() => {
-    fetchCommunities();
+    const unsub = subscribeCommunitiesCache(setCommunities);
+    fetchCommunitiesCached();
+    return unsub;
   }, []);
 
   const handleCommunityCreated = (newComm: Community) => {
-    setCommunities((prev) => {
-      const filtered = prev.filter((c) => c.name !== newComm.name);
-      return [newComm, ...filtered];
-    });
+    upsertCommunityInCache(newComm);
     if (onSelectCategory) {
       onSelectCategory(newComm.name);
     }
@@ -221,11 +211,13 @@ export default function CommunitySidebar({
         </div>
       </div>
 
-      <CreateCommunityModal
-        isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
-        onCommunityCreated={handleCommunityCreated}
-      />
+      {isModalOpen && (
+        <CreateCommunityModal
+          isOpen={isModalOpen}
+          onClose={() => setIsModalOpen(false)}
+          onCommunityCreated={handleCommunityCreated}
+        />
+      )}
     </div>
   );
 }

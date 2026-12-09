@@ -25,9 +25,16 @@ import {
   PackageCheck,
   PackageX,
 } from 'lucide-react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { RedditSort, Community, JobType, MarketStatus } from '@/types';
-import CreateCommunityModal from './CreateCommunityModal';
+import {
+  fetchCommunitiesCached,
+  subscribeCommunitiesCache,
+  upsertCommunityInCache,
+} from '@/lib/communitiesCache';
+
+const CreateCommunityModal = dynamic(() => import('./CreateCommunityModal'), { ssr: false });
 
 interface CategoryFilterProps {
   selectedCategory: string;
@@ -78,16 +85,13 @@ export default function CategoryFilter({
   const [isModalOpen, setIsModalOpen] = useState(false);
 
   useEffect(() => {
-    fetch('/api/communities')
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.communities) setCommunities(data.communities);
-      })
-      .catch(() => {});
+    const unsub = subscribeCommunitiesCache(setCommunities);
+    fetchCommunitiesCached();
+    return unsub;
   }, []);
 
   const handleCreated = (newComm: Community) => {
-    setCommunities((prev) => [newComm, ...prev.filter((c) => c.name !== newComm.name)]);
+    upsertCommunityInCache(newComm);
     onSelectCategory(newComm.name);
   };
 
@@ -409,11 +413,13 @@ export default function CategoryFilter({
         </div>
       )}
 
-      <CreateCommunityModal
-        isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)}
-        onCommunityCreated={handleCreated}
-      />
+      {isModalOpen && (
+        <CreateCommunityModal
+          isOpen={isModalOpen}
+          onClose={() => setIsModalOpen(false)}
+          onCommunityCreated={handleCreated}
+        />
+      )}
     </div>
   );
 }

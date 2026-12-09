@@ -204,3 +204,35 @@ export interface TickerItem {
   created_at: string;
   badge: 'PINNED' | 'BREAKING' | 'RISING' | 'HOT';
 }
+
+export type VerificationMode = 'standard' | 'deep';
+
+export type VerificationVerdict =
+  | 'corroborated'
+  | 'partially_verified'
+  | 'unverified'
+  | 'disputed'
+  | 'opinion_or_discussion';
+
+export interface VerificationSource {
+  title: string;
+  url: string;
+  source: string;
+  snippet?: string | null;
+  date?: string | null;
+  provider: 'google_ai' | 'serpapi_news' | 'serpapi_web';
+}
+
+export interface VerificationResult {
+  mode: VerificationMode;
+  verdict: VerificationVerdict;
+  verdict_label: string;
+  confidence: 'high' | 'medium' | 'low';
+  summary: string;
+  key_findings: string[];
+  discrepancies: string[];
+  search_queries: string[];
+  sources: VerificationSource[];
+  providers_used: string[];
+  checked_at: string;
+}

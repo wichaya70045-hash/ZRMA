@@ -4,6 +4,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { TickerItem } from '@/types';
 import { useSettings } from '@/lib/settings';
+import { subscribeRoomEvents } from '@/lib/sseClient';
 import {
   Radio,
   ChevronLeft,
@@ -19,43 +20,43 @@ import {
   MessageSquare,
 } from 'lucide-react';
 
-export default function BreakingNewsTicker() {
+export default function BreakingNewsTicker({ initialItems }: { initialItems?: TickerItem[] }) {
   const { settings } = useSettings();
-  const [items, setItems] = useState<TickerItem[]>([]);
+  const [items, setItems] = useState<TickerItem[]>(initialItems || []);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
   const [isDismissed, setIsDismissed] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(!initialItems);
   const timerRef = useRef<NodeJS.Timeout | null>(null);
 
-  // Fetch initial ticker items
-  const fetchTickerData = async () => {
-    try {
-      const res = await fetch('/api/ticker');
-      const data = await res.json();
-      if (data.items && Array.isArray(data.items)) {
-        setItems(data.items);
-      }
-    } catch (err) {
-      console.error('Error fetching ticker:', err);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
+  // Fetch initial ticker items only if not hydrated from SSR
   useEffect(() => {
-    fetchTickerData();
-  }, []);
+    if (initialItems) return;
+    let active = true;
+    fetch('/api/ticker')
+      .then((res) => res.json())
+      .then((data) => {
+        if (active && data.items && Array.isArray(data.items)) {
+          setItems(data.items);
+        }
+      })
+      .catch((err) => {
+        console.error('Error fetching ticker:', err);
+      })
+      .finally(() => {
+        if (active) setIsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [initialItems]);
 
-  // Listen for real-time SSE stream to receive breaking news instantly
+  // Listen for real-time shared SSE stream to receive breaking news instantly
   useEffect(() => {
-    let eventSource: EventSource | null = null;
-    try {
-      eventSource = new EventSource('/api/chat/stream?room=global');
-
-      eventSource.addEventListener('new_thread', (event) => {
+    if (!settings.showNewsTicker) return;
+    return subscribeRoomEvents('global', {
+      new_thread: (newThread) => {
         try {
-          const newThread = JSON.parse(event.data);
           let badge: 'PINNED' | 'BREAKING' | 'RISING' | 'HOT' = 'HOT';
           if (newThread.is_pinned === 1) {
             badge = 'PINNED';
@@ -77,29 +78,20 @@ export default function BreakingNewsTicker() {
           };
 
           setItems((prev) => [newTickerItem, ...prev.filter((i) => i.id !== newTickerItem.id)]);
-          // Jump to newest headline
           setCurrentIndex(0);
         } catch (err) {
           console.error('Error processing ticker new_thread:', err);
         }
-      });
-
-      eventSource.addEventListener('content_hidden', (event) => {
+      },
+      content_hidden: (payload) => {
         try {
-          const { target_type, id } = JSON.parse(event.data);
-          if (target_type === 'thread') {
-            setItems((prev) => prev.filter((i) => i.id !== id));
+          if (payload?.target_type === 'thread') {
+            setItems((prev) => prev.filter((i) => i.id !== payload.id));
           }
         } catch {}
-      });
-    } catch (err) {
-      console.error('SSE ticker error:', err);
-    }
-
-    return () => {
-      if (eventSource) eventSource.close();
-    };
-  }, []);
+      },
+    });
+  }, [settings.showNewsTicker]);
 
   // Auto-cycle through items every 4.5 seconds
   useEffect(() => {
@@ -237,6 +229,7 @@ export default function BreakingNewsTicker() {
           {/* Category slug */}
           <Link
             href={`/?category=${currentItem.category.replace(/^[zr]\//i, '')}`}
+            prefetch={false}
             className="font-mono text-[10px] text-zinc-500 dark:text-zinc-400 hover:text-amber-600 dark:hover:text-yellow-400 font-semibold shrink-0 hidden md:inline"
           >
             z/{currentItem.category.replace(/^[zr]\//i, '')}
@@ -247,6 +240,7 @@ export default function BreakingNewsTicker() {
           {/* Clickable Headline */}
           <Link
             href={`/thread/${currentItem.id}`}
+            prefetch={false}
             key={currentItem.id}
             className="font-medium text-xs text-zinc-800 dark:text-zinc-200 hover:text-red-600 dark:hover:text-yellow-400 truncate flex-1 min-w-0 transition-colors animate-in fade-in duration-300"
             title={currentItem.title}
